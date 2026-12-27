@@ -37,22 +37,46 @@ re-weight. Thresholds live in `RULES` at the top of `src/triage.py`.
 
 ## What it is not
 
-Every flag is a literature rule of thumb, not a trained predictor, and approved
+Every flag is a literature rule of thumb, not a trained predictor (the one
+optional exception is the LogD hook below), and approved
 drugs break each one — atorvastatin violates Lipinski twice, and the test suite
 asserts exactly that, so the filters cannot quietly be read as verdicts.
 Potency is the median pChEMBL across assays of differing design; the raw table
 keeps the spread so you can see how much protocol mixing sits behind a number.
 
-Out of scope: trained ADMET models, assay normalisation, stereochemistry
-checks, patent or freedom-to-operate review.
+Out of scope: assay normalisation, stereochemistry checks, patent or
+freedom-to-operate review.
+
+## Optional: a trained LogD model
+
+One hook for a trained predictor, off by default. Point `--logd-model` at a
+joblib bundle (format in `src/logd.py`) and the hERG flag is judged on predicted
+LogD(7.4) instead of cLogP:
+
+```
+python src/triage.py --input data/raw_CHEMBL203.csv --logd-model logd.joblib
+```
+
+The bundle carries its own feature spec and its own held-out MAE. That MAE is
+used as an uncertainty band: a molecule whose prediction sits within one MAE of
+the threshold is still flagged, but `herg_uncertain` marks the call as a coin
+toss. At the scaffold-grouped MAE of roughly 0.5 that LogD models reach on a few
+hundred molecules, the band covers a lot of chemistry — which is the point of
+printing it rather than hiding it.
+
+No weights ship with this repo, and nothing changes without a bundle: Lipinski's
+cLogP term and Delaney's ESOL estimate both stay on cLogP, because both are
+defined on cLogP rather than on LogD.
 
 ## Layout
 
 ```
 src/fetch_chembl.py   ChEMBL REST client (paged, retries on 5xx), median per molecule
 src/triage.py         RDKit descriptors, flags, tiers, score
+src/logd.py           optional trained LogD(7.4) predictor, loaded from a bundle
 src/report.py         self-contained HTML report (embedded figures, inline structures)
 tests/test_triage.py  property checks against known molecules
+tests/test_logd.py    bundle validation, fallback, uncertainty band
 ```
 
 Swap in your own data at any point: `src/triage.py --input mine.csv
