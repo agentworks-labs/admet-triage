@@ -14,7 +14,8 @@ Worked example in this repo — **EGFR (CHEMBL203)**, 1,335 molecules across 396
 Bemis–Murcko scaffolds, built from 2,000 IC50 measurements, start to finish in
 about 90 seconds on a laptop:
 
-- [`examples/report_EGFR.html`](examples/report_EGFR.html) — the report (open it in a browser)
+- **[Live demo: the EGFR report](https://agentworks-labs.github.io/admet-triage/)** — opens in the browser, nothing to install
+- [`examples/report_EGFR.html`](examples/report_EGFR.html) — the same report as a file
 - [`examples/triage_EGFR_top25.csv`](examples/triage_EGFR_top25.csv) — the top of the ranked table
 
 ![Report figures](docs/overview.png)
