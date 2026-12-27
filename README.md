@@ -68,6 +68,26 @@ No weights ship with this repo, and nothing changes without a bundle: Lipinski's
 cLogP term and Delaney's ESOL estimate both stay on cLogP, because both are
 defined on cLogP rather than on LogD.
 
+### Training one
+
+A bundle is a joblib dump of a dict — fitted estimator, RDKit descriptor names in
+training order, optional Morgan parameters, held-out MAE, CV scheme, and a note on
+what it was trained on. `src/logd.py` is the full spec, and `tests/test_logd.py`
+builds a toy bundle that shows the shape.
+
+The one this was built against is a LightGBM regressor (600 trees, lr 0.05) on the
+478-molecule ASAP-Polaris-OpenADMET LogD set, featurised as RDKit descriptors plus
+Morgan radius 2 / 2048 bits, and it carries a **scaffold-grouped 5-fold MAE of
+0.4887**. That is the number the uncertainty band above is sized from: a ±0.49 band
+around the hERG lipophilicity threshold. Random-split CV on the same data gives
+0.3720, which is the optimistic figure and the wrong one to put in a bundle — with
+238 Bemis-Murcko scaffolds across 478 molecules, scaffold-grouped CV is the only
+honest estimate, and it is about 0.11 MAE worse.
+
+Nothing enforces that. A bundle whose `mae` is a training-set or random-split
+number will quietly produce a band too narrow for the model behind it, and this
+repo takes the number on trust.
+
 ## Layout
 
 ```
