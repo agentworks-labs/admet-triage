@@ -164,6 +164,17 @@ figure { margin: 12px 0 0; } img { max-width: 100%; }
 """
 
 
+def top_columns(potency_col: str | None) -> list[tuple[str, str]]:
+    cols = [("molecule_chembl_id", "ChEMBL id"), ("tier", "Tier"),
+            ("triage_score", "Score")]
+    if potency_col:
+        cols += [(potency_col, "pChEMBL"), ("ligand_efficiency", "LE")]
+    cols += [("mw", "MW"), ("clogp", "cLogP"), ("tpsa", "TPSA"),
+             ("qed", "QED"), ("esol_logs", "ESOL"), ("n_flags", "Flags"),
+             ("pains_alerts", "PAINS alerts")]
+    return cols
+
+
 def build(df: pd.DataFrame, potency_col: str | None, top_n: int) -> str:
     target = str(df["target_name"].iloc[0]) if "target_name" in df else "set"
     tid = str(df["target_chembl_id"].iloc[0]) if "target_chembl_id" in df else ""
@@ -187,12 +198,7 @@ def build(df: pd.DataFrame, potency_col: str | None, top_n: int) -> str:
         f'<figure><img alt="{html.escape(t)}" src="data:image/png;base64,{b}"></figure>'
         for t, b in figs)
 
-    cols = [("molecule_chembl_id", "ChEMBL id"), ("tier", "Tier"),
-            ("triage_score", "Score")]
-    if potency_col:
-        cols += [(potency_col, "pChEMBL"), ("ligand_efficiency", "LE")]
-    cols += [("mw", "MW"), ("clogp", "cLogP"), ("tpsa", "TPSA"),
-             ("qed", "QED"), ("esol_logs", "ESOL"), ("n_flags", "Flags")]
+    cols = [c for c in top_columns(potency_col) if c[0] != "pains_alerts"]
     top = df.head(top_n)
 
     hits = []
@@ -246,6 +252,8 @@ def main() -> None:
     p.add_argument("--output", default="report.html")
     p.add_argument("--potency-col", default="pchembl_median")
     p.add_argument("--top-n", type=int, default=25)
+    p.add_argument("--top-csv", default=None,
+                   help="also write the top-N table as CSV (same rows as the report)")
     args = p.parse_args()
 
     _style()
@@ -253,6 +261,11 @@ def main() -> None:
     potency = args.potency_col if args.potency_col in df else None
     Path(args.output).write_text(build(df, potency, args.top_n), encoding="utf-8")
     print(f"report -> {args.output}")
+
+    if args.top_csv:
+        keys = [k for k, _ in top_columns(potency) if k in df]
+        df.head(args.top_n)[keys].to_csv(args.top_csv, index=False)
+        print(f"top {args.top_n} -> {args.top_csv}")
 
 
 if __name__ == "__main__":
