@@ -6,6 +6,10 @@ Output: data/triage_<target>.csv, one row per molecule, descriptors + flags + sc
 Every flag below is a transparent rule-of-thumb from the medicinal-chemistry
 literature, not a trained predictor. They are filters for triage, not verdicts:
 approved drugs break each of them. Thresholds live in RULES and can be edited.
+
+The one optional exception is lipophilicity: pass a LogD bundle (see logd.py) and
+the hERG flag is judged on predicted LogD(7.4) instead of Crippen cLogP. Without a
+bundle every number and flag is unchanged.
 """
 from __future__ import annotations
 
@@ -30,6 +34,7 @@ RULES = {
     "tpsa_max": 140.0,      # Veber
     "fsp3_min": 0.25,       # Lovering "escape from flatland"
     "herg_clogp": 3.7,      # crude hERG heuristic: basic centre + lipophilic
+    "herg_logd": 3.0,       # same heuristic on predicted LogD(7.4), if a model is given
     "esol_min": -5.0,       # log mol/L, Delaney ESOL
     "bbb_tpsa_max": 90.0,   # CNS penetration heuristic
     "bbb_mw_max": 450.0,
@@ -54,7 +59,24 @@ def esol(mol, clogp: float, mw: float, rotb: int) -> float:
     return 0.16 - 0.63 * clogp - 0.0062 * mw + 0.066 * rotb - 0.74 * ap
 
 
-def describe(smiles: str, pains: FilterCatalog, brenk: FilterCatalog) -> dict | None:
+def lipophilicity(mol, clogp: float, model) -> tuple[float, str, bool, float]:
+    """Lipophilicity for the hERG flag: (value, source, uncertain, threshold).
+
+    With a LogD model, `uncertain` marks molecules whose prediction sits within the
+    model's own held-out MAE of the threshold — the flag there is a coin toss, and
+    at a scaffold-grouped MAE near 0.5 that band is wide. Molecules the model
+    cannot score fall back to cLogP, per molecule.
+    """
+    if model is not None:
+        value = model.predict(mol)
+        if value is not None:
+            thr = RULES["herg_logd"]
+            return value, "model", abs(value - thr) < model.mae, thr
+    return clogp, "clogp", False, RULES["herg_clogp"]
+
+
+def describe(smiles: str, pains: FilterCatalog, brenk: FilterCatalog,
+             logd_model=None) -> dict | None:
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return None
@@ -75,6 +97,7 @@ def describe(smiles: str, pains: FilterCatalog, brenk: FilterCatalog) -> dict | 
                hbd > RULES["hbd_max"], hba > RULES["hba_max"]])
     veber = (rotb <= RULES["rotb_max"]) and (tpsa <= RULES["tpsa_max"])
     basic = mol.HasSubstructMatch(_BASIC_AMINE)
+    lipo, lipo_src, lipo_uncertain, lipo_thr = lipophilicity(mol, clogp, logd_model)
 
     pains_hits = [e.GetDescription() for e in pains.GetMatches(mol)]
     brenk_hits = [e.GetDescription() for e in brenk.GetMatches(mol)]
@@ -103,7 +126,10 @@ def describe(smiles: str, pains: FilterCatalog, brenk: FilterCatalog) -> dict | 
         "flag_veber": not veber,
         "flag_flat": fsp3 < RULES["fsp3_min"],
         "flag_insoluble": sol < RULES["esol_min"],
-        "flag_herg_risk": bool(basic and clogp > RULES["herg_clogp"]),
+        "logd": round(lipo, 2) if lipo_src == "model" else None,
+        "logd_source": lipo_src,
+        "flag_herg_risk": bool(basic and lipo > lipo_thr),
+        "herg_uncertain": bool(basic and lipo_uncertain),
         "flag_pains": bool(pains_hits),
         "flag_brenk": bool(brenk_hits),
         "bbb_plausible": bool(tpsa <= RULES["bbb_tpsa_max"] and mw <= RULES["bbb_mw_max"]),
@@ -156,7 +182,16 @@ def main() -> None:
     p.add_argument("--smiles-col", default="canonical_smiles")
     p.add_argument("--potency-col", default="pchembl_median")
     p.add_argument("--output", default=None)
+    p.add_argument("--logd-model", default=None,
+                   help="joblib LogD bundle; without it the cLogP heuristic is used")
     args = p.parse_args()
+
+    logd_model = None
+    if args.logd_model:
+        import logd as logd_mod
+        logd_model = logd_mod.load(args.logd_model)
+        print(f"LogD model {logd_model.source}: MAE {logd_model.mae:.2f} "
+              f"({logd_model.cv}), trained on {logd_model.trained_on}")
 
     src = pd.read_csv(args.input)
     if args.smiles_col not in src:
@@ -165,7 +200,7 @@ def main() -> None:
     pains, brenk = _catalogs()
     records, bad = [], 0
     for _, row in src.iterrows():
-        d = describe(row[args.smiles_col], pains, brenk)
+        d = describe(row[args.smiles_col], pains, brenk, logd_model)
         if d is None:
             bad += 1
             continue
@@ -181,6 +216,12 @@ def main() -> None:
     df.to_csv(out, index=False)
     print(f"{len(df)} molecules scored ({bad} unparseable SMILES) -> {out}")
     print(df["tier"].value_counts().to_string())
+    if logd_model is not None:
+        fell_back = int((df["logd_source"] == "clogp").sum())
+        print(f'{len(df) - fell_back} molecules scored by the LogD model, '
+              f'{fell_back} fell back to cLogP (undefined descriptors)')
+        print(f'{int(df["herg_uncertain"].sum())} hERG calls fall within '
+              f'+/-{logd_model.mae:.2f} LogD of the threshold')
 
 
 if __name__ == "__main__":
