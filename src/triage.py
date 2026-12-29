@@ -217,6 +217,9 @@ def main() -> None:
     print(f"{len(df)} molecules scored ({bad} unparseable SMILES) -> {out}")
     print(df["tier"].value_counts().to_string())
     if logd_model is not None:
+        fell_back = int((df["logd_source"] == "clogp").sum())
+        print(f'{len(df) - fell_back} molecules scored by the LogD model, '
+              f'{fell_back} fell back to cLogP (undefined descriptors)')
         print(f'{int(df["herg_uncertain"].sum())} hERG calls fall within '
               f'+/-{logd_model.mae:.2f} LogD of the threshold')
 

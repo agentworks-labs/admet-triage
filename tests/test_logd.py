@@ -16,8 +16,10 @@ ASPIRIN = "CC(=O)Oc1ccccc1C(=O)O"            # no basic centre
 class _Constant:
     """Stand-in estimator: no trained weights ship with this repo."""
 
-    def __init__(self, value):
+    def __init__(self, value, n_features_in_=None):
         self.value = value
+        if n_features_in_ is not None:
+            self.n_features_in_ = n_features_in_
 
     def predict(self, X):
         return [self.value] * len(X)
@@ -94,6 +96,45 @@ def test_incomplete_bundle_is_rejected(key):
     del bundle[key]
     with pytest.raises(ValueError, match="missing"):
         logd.LogDModel(bundle)
+
+
+def test_feature_width_mismatch_is_rejected_at_load():
+    """A spec that disagrees with the fitted estimator used to predict nothing:
+    every molecule fell back to cLogP while the run still printed the model MAE."""
+    bundle = _bundle(2.0, descriptors=("MolWt", "MolLogP"))
+    bundle["model"] = _Constant(2.0, n_features_in_=3)
+    with pytest.raises(ValueError, match="fitted on 3"):
+        logd.LogDModel(bundle)
+
+
+def test_feature_width_counts_morgan_bits():
+    bundle = _bundle(2.0, descriptors=("MolWt", "MolLogP"),
+                     morgan={"radius": 2, "n_bits": 64})
+    bundle["model"] = _Constant(2.0, n_features_in_=66)
+    model = logd.LogDModel(bundle)
+    assert model.n_features == 66
+
+    bundle["model"] = _Constant(2.0, n_features_in_=64)
+    with pytest.raises(ValueError, match="Morgan bits"):
+        logd.LogDModel(bundle)
+
+
+def test_estimator_without_a_feature_count_is_accepted():
+    """Not every estimator exposes one; the guard must not become a hard gate."""
+    model = logd.LogDModel(_bundle(2.0))
+    assert model.n_features == 2
+    assert _describe(CLOMIPRAMINE, model)["logd_source"] == "model"
+
+
+def test_undefined_descriptor_falls_back_without_scoring():
+    """Gasteiger charges are undefined for selenium, so the partial-charge and
+    BCUT2D descriptors come back NaN and the molecule cannot be featurised."""
+    selenium = "CNC(=O)c1c([Se][Se]c2c(C(=O)NC)c3ccccc3n2C)n(C)c2ccccc12"
+    model = logd.LogDModel(_bundle(2.0, descriptors=("MolWt", "MaxPartialCharge")))
+    from rdkit import Chem
+    assert model.features(Chem.MolFromSmiles(selenium)) is None
+    d = _describe(selenium, model)
+    assert d["logd_source"] == "clogp" and d["logd"] is None
 
 
 def test_unknown_descriptor_name_is_rejected():

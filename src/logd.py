@@ -55,14 +55,28 @@ class LogDModel:
             radius=morgan["radius"], fpSize=morgan["n_bits"]
         ) if morgan else None
 
+        self.n_features = len(self.descriptors) + (morgan["n_bits"] if morgan else 0)
+        expected = getattr(self.model, "n_features_in_",
+                           getattr(self.model, "n_features_", None))
+        # Without this check a bundle whose feature spec disagrees with its
+        # estimator predicts nothing, every molecule falls back to cLogP, and the
+        # run still prints the model's MAE as if it had been used.
+        if expected is not None and int(expected) != self.n_features:
+            raise ValueError(
+                f"LogD bundle's feature spec gives {self.n_features} features "
+                f"({len(self.descriptors)} descriptors"
+                + (f" + {morgan['n_bits']} Morgan bits" if morgan else "")
+                + f") but its estimator was fitted on {int(expected)}"
+            )
+
     def features(self, mol) -> np.ndarray | None:
         vals = []
         for _, fn in self.descriptors:
             try:
                 v = fn(mol)
+                if v is None or not np.isfinite(v):
+                    return None
             except Exception:
-                return None
-            if v is None or not np.isfinite(v):
                 return None
             vals.append(float(v))
         if self._fpgen is not None:
